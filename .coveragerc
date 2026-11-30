@@ -1,0 +1,5 @@
+[run]
+source = scripts
+omit = scripts/test_*.py
+relative_files = True
+patch = subprocess

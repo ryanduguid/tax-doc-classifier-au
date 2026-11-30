@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
@@ -24,8 +26,13 @@ jobs:
       - run: corepack prepare pnpm@11.19.0 --activate
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
-      - run: python scripts/test_pdf_bridges.py
+      - run: pnpm test --coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-typescript-${{ matrix.os }}
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 1
       - run: pnpm build
       - run: pnpm eval:au
       - run: git diff --exit-code -- eval/au/results.json
@@ -37,8 +44,46 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
       - run: 'python -m pip install --only-binary :all: --require-hashes -r requirements-pdf.txt'
-      - run: python scripts/test_pdf_native.py
+      - run: 'python -m pip install --only-binary :all: --require-hashes -r requirements-coverage.txt'
+      - shell: bash
+        run: |
+          python -m coverage run scripts/test_pdf_bridges.py
+          python -m coverage run scripts/test_pdf_native.py
+          python -m coverage combine
+          python -m coverage report
+          python -m coverage lcov
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-python-${{ matrix.os }}
+          path: coverage.lcov
+          if-no-files-found: error
+          retention-days: 1
+  codecov:
+    name: Upload coverage to Codecov
+    needs: [check, pdf-native]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: coverage-*
+          path: coverage
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          disable_search: true
+          files: coverage/coverage-typescript-ubuntu-latest/lcov.info,coverage/coverage-typescript-windows-latest/lcov.info,coverage/coverage-python-ubuntu-latest/coverage.lcov,coverage/coverage-python-windows-latest/coverage.lcov
+          fail_ci_if_error: true
