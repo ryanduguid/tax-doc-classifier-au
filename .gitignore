@@ -10,3 +10,7 @@ eval/au/pdf/*.png
 *.tgz
 __pycache__/
 .local/
+coverage/
+coverage.lcov
+.coverage*
+!.coveragerc
