@@ -200,65 +200,72 @@ class PaddleBridge(unittest.TestCase):
         pipeline.predict.assert_not_called()
 
 
-class DeveloperPdfTools(unittest.TestCase):
-    def test_fixture_generator_builds_native_and_scanned_documents(self):
-        canvases = [Mock() for _ in range(6)]
-        create_canvas = Mock(side_effect=canvases)
-        invoice, small, skewed, sideways = (Mock() for _ in range(4))
-        invoice.rotate.side_effect = [skewed, sideways]
-        invoice_draw, small_draw = Mock(), Mock()
-        image = NS(new=Mock(side_effect=[invoice, small]), Resampling=NS(BICUBIC="bicubic"))
+class FixtureGenerator(unittest.TestCase):
+    def setUp(self):
+        self.canvases = [Mock() for _ in range(6)]
+        self.create_canvas = Mock(side_effect=self.canvases)
+        self.invoice, self.small, self.skewed, self.sideways = (Mock() for _ in range(4))
+        self.invoice.rotate.side_effect = [self.skewed, self.sideways]
+        self.invoice_draw, self.small_draw = Mock(), Mock()
+        self.image = NS(new=Mock(side_effect=[self.invoice, self.small]), Resampling=NS(BICUBIC="bicubic"))
         pil = NS(
-            Image=image,
-            ImageDraw=NS(Draw=Mock(side_effect=[invoice_draw, small_draw])),
+            Image=self.image,
+            ImageDraw=NS(Draw=Mock(side_effect=[self.invoice_draw, self.small_draw])),
             ImageFont=NS(truetype=Mock()),
             ImageFilter=NS(GaussianBlur=Mock()),
         )
-        root = Path(__file__).resolve().parent.parent / "eval" / "au" / "pdf"
+        self.root = Path(__file__).resolve().parent.parent / "eval" / "au" / "pdf"
         with (
             patch.dict(sys.modules, {
                 "PIL": pil,
-                "reportlab.pdfgen": NS(canvas=NS(Canvas=create_canvas)),
+                "reportlab.pdfgen": NS(canvas=NS(Canvas=self.create_canvas)),
                 "reportlab.lib.utils": NS(ImageReader=lambda raster: raster),
             }),
             patch.object(Path, "mkdir", autospec=True) as mkdir,
             redirect_stdout(StringIO()) as output,
         ):
             load("make-au-pdf-fixtures")
+        mkdir.assert_called_once_with(self.root, exist_ok=True)
+        self.assertEqual(output.getvalue(), "Created 6 synthetic PDF fixtures\n")
 
-        mkdir.assert_called_once_with(root, exist_ok=True)
+    def test_fixture_generator_builds_native_and_blank_pages(self):
         filenames = (
             "native-pack.pdf", "scan.pdf", "empty.pdf",
             "scan-skewed.pdf", "scan-sideways.pdf", "scan-small-print.pdf",
         )
         self.assertEqual(
-            [Path(entry.args[0]) for entry in create_canvas.call_args_list],
-            [root / name for name in filenames],
+            [Path(entry.args[0]) for entry in self.create_canvas.call_args_list],
+            [self.root / name for name in filenames],
         )
-        for entry in create_canvas.call_args_list:
+        for entry in self.create_canvas.call_args_list:
             self.assertEqual(entry.kwargs, {"pagesize": (595, 842), "invariant": True})
-        self.assertEqual([canvas.showPage.call_count for canvas in canvases], [3, 1, 1, 1, 1, 1])
-        for canvas in canvases:
+        self.assertEqual([canvas.showPage.call_count for canvas in self.canvases], [3, 1, 1, 1, 1, 1])
+        for canvas in self.canvases:
             canvas.save.assert_called_once()
-        native_text = [entry.args[2] for entry in canvases[0].drawString.call_args_list]
+        native_text = [entry.args[2] for entry in self.canvases[0].drawString.call_args_list]
         self.assertEqual(native_text.count("SYNTHETIC TEST DOCUMENT"), 3)
-        self.assertEqual(invoice.rotate.call_args_list, [
+        self.assertEqual(self.canvases[2].method_calls, [call.showPage(), call.save()])
+
+    def test_fixture_generator_places_each_raster(self):
+        self.assertEqual(self.invoice.rotate.call_args_list, [
             call(3, resample="bicubic", fillcolor="white"), call(90, expand=True),
         ])
-        invoice.save.assert_called_once_with(root / "scan-preview.png")
-        self.assertEqual(image.new.call_args_list, [call("RGB", (1190, 1684), "white"), call("L", (2480, 3508), "white")])
-        self.assertEqual(invoice_draw.text.call_count, 5)
-        self.assertEqual(small_draw.text.call_count, 33)
-        self.assertTrue(small_draw.text.call_args.args[1].startswith("30/09/2026 Card purchase "))
-        self.assertEqual(canvases[2].method_calls, [call.showPage(), call.save()])
-        for index, raster in ((1, invoice), (5, small)):
-            canvases[index].drawImage.assert_called_once_with(raster, 0, 0, width=595, height=842)
-        for index, raster in ((3, skewed.filter.return_value), (4, sideways)):
-            canvases[index].drawImage.assert_called_once_with(
+        self.invoice.save.assert_called_once_with(self.root / "scan-preview.png")
+        self.assertEqual(self.image.new.call_args_list, [
+            call("RGB", (1190, 1684), "white"), call("L", (2480, 3508), "white"),
+        ])
+        self.assertEqual(self.invoice_draw.text.call_count, 5)
+        self.assertEqual(self.small_draw.text.call_count, 33)
+        self.assertTrue(self.small_draw.text.call_args.args[1].startswith("30/09/2026 Card purchase "))
+        for index, raster in ((1, self.invoice), (5, self.small)):
+            self.canvases[index].drawImage.assert_called_once_with(raster, 0, 0, width=595, height=842)
+        for index, raster in ((3, self.skewed.filter.return_value), (4, self.sideways)):
+            self.canvases[index].drawImage.assert_called_once_with(
                 raster, 0, 0, width=595, height=842, preserveAspectRatio=True, anchor="c",
             )
-        self.assertEqual(output.getvalue(), "Created 6 synthetic PDF fixtures\n")
 
+
+class PaddleProbe(unittest.TestCase):
     def test_paddle_probe_writes_the_synthetic_orientation_report(self):
         doc, page = document()
         open_pdf = Mock(return_value=doc)
