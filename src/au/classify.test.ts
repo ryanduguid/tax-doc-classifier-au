@@ -81,10 +81,14 @@ describe('Australian review contract', () => {
       .toMatchObject({ documentType: 'unreadable', warnings: ['low confidence'], calls: 0 })
     expect(b.ask).not.toHaveBeenCalled()
   })
-  it('returns ambiguous for a combined paid invoice and receipt', () => {
-    const r = classifyAuRules({ ...invoice, text: invoice.text + '\nPayment receipt\nPaid by card' })
+  it('returns ambiguous for a combined paid invoice and receipt', async () => {
+    const combined = { ...invoice, text: invoice.text + '\nPayment receipt\nPaid by card' }
+    const r = classifyAuRules(combined)
     expect(r.documentType).toBe('ambiguous')
     expect(r.candidates).toEqual(['tax-invoice', 'receipt'])
+    expect(await classifyAuPage(combined, authorised(backend(answer('unknown'))))).toMatchObject({
+      documentType: 'ambiguous', reason: 'conflicting_category_evidence', calls: 1,
+    })
   })
   it('keeps the rules\' ambiguity when the model step fails', async () => {
     const combined = { ...invoice, text: invoice.text + '\nPayment receipt\nPaid by card' }
@@ -149,6 +153,11 @@ describe('Australian review contract', () => {
   })
   it.each([0, -1, 1.1, NaN])('rejects invalid gates', async gate => {
     await expect(classifyAuPage(invoice, { gate })).rejects.toThrow('gate')
+  })
+  it('rejects an unsupported model policy', async () => {
+    const b = backend(answer())
+    await expect(classifyAuPage(invoice, { ...authorised(b), modelPolicy: 'invalid' as never })).rejects.toThrow('Invalid model policy')
+    expect(b.ask).not.toHaveBeenCalled()
   })
   it('rejects ties even with a permissive experimental threshold', async () => {
     const a = answer('unknown', 0.5)
@@ -222,6 +231,8 @@ describe('Australian document headings', () => {
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours worked: 2', 'tax-invoice'],
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours (from timesheet): 2', 'tax-invoice'],
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours (from a [revised] timesheet): 2', 'tax-invoice'],
+    ['Tax invoice\nGST 10.00\nAmount due 110\nHours (from timesheet 2', 'unknown'],
+    ['Tax invoice\nGST 10.00\nAmount due 110\nHours )from timesheet 2', 'unknown'],
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours 【from timesheet】: 2', 'tax-invoice'],
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours worked (from timesheet): 2', 'tax-invoice'],
     ['Tax invoice\nGST 10.00\nAmount due 110\nHours worked (from timesheet) 2', 'tax-invoice'],
