@@ -2,8 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { AU_TYPES, type AskResult, type Backend } from '../../src/au/index.js'
+import type { Case } from './corpus.js'
 
-const { ask } = vi.hoisted(() => ({ ask: vi.fn(() => Promise.reject(new Error('evaluation test model unavailable'))) }))
+const { ask } = vi.hoisted(() => ({ ask: vi.fn<Backend['ask']>(() => Promise.reject(new Error('evaluation test model unavailable'))) }))
 vi.mock('../../src/au/index.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/au/index.js')>(),
   layaBackend: () => ({ ask }),
@@ -75,6 +77,70 @@ it('writes a separate evaluation without replacing previous evidence', async () 
     expect(await readFile(retained)).toEqual(before)
   } finally {
     process.argv = argv
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+function modelAnswer(choice: string, confidence: number, truncated = false): AskResult {
+  const probabilities = Object.fromEntries([
+    ...[...AU_TYPES, 'unknown', 'ambiguous'].map(label => [label, 0]),
+    [choice, confidence],
+    [choice === 'unknown' ? 'ambiguous' : 'unknown', 1 - confidence],
+  ])
+  return { answers: { document: { choice, confidence, probabilities } }, inputTokens: 1, truncated }
+}
+
+const reportCases = ['recovered', 'false-suggestion', 'below-gate', 'truncated', 'invalid', 'resolved'].map((id): Case => ({
+  id, group: id, label: id === 'recovered' || id === 'resolved' ? 'tax-invoice' : 'unknown', extraction: 'native',
+  text: id === 'resolved' ? 'Tax invoice\nGST 10\nTotal due 110' : `Synthetic content for ${id}.`,
+}))
+const modelMetrics = {
+  pagesSent: 6, failed: [], invalid: ['invalid'], valid: 5, correct: 2, accuracy: 0.4, correctAtGate: 2, wrongAtGate: 2,
+  meanConfidenceCorrect: 0.97, meanConfidenceWrong: 0.953, truncated: 1,
+  errors: [
+    { id: 'false-suggestion', truth: 'unknown', choice: 'tax-invoice', confidence: 0.97 },
+    { id: 'below-gate', truth: 'unknown', choice: 'tax-invoice', confidence: 0.9 },
+    { id: 'resolved', truth: 'tax-invoice', choice: 'unknown', confidence: 0.99 },
+  ],
+}
+
+it('reports model accuracy and confidence separately from policy outcomes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'tax-doc-laya-metrics-'))
+  const output = join(directory, 'metrics.json')
+  const argv = process.argv
+  vi.doMock('./corpus.js', async importOriginal => ({
+    ...await importOriginal<typeof import('./corpus.js')>(),
+    loadCorpus: async () => ({ datasets: { development: reportCases, 'held-out': [], regression: [], hardening: [] }, hashes: {} }),
+  }))
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
+  vi.spyOn(console, 'log').mockImplementation(() => undefined)
+  ask.mockClear()
+  ask.mockResolvedValueOnce(modelAnswer('tax-invoice', 0.98))
+    .mockResolvedValueOnce(modelAnswer('tax-invoice', 0.97))
+    .mockResolvedValueOnce(modelAnswer('tax-invoice', 0.9))
+    .mockResolvedValueOnce(modelAnswer('unknown', 0.96, true))
+    .mockResolvedValueOnce(modelAnswer('tax-invoice', 0.4))
+    .mockResolvedValueOnce(modelAnswer('unknown', 0.99))
+  process.argv = [argv[0], 'eval/au/laya.ts', '--output', output]
+  try {
+    vi.resetModules()
+    await import('./laya.js')
+    const report = JSON.parse(await readFile(output, 'utf8'))
+    expect(report.calls).toBe(reportCases.length)
+    expect(ask.mock.calls.map(([state]) => state)).toEqual(reportCases.map(({ text }) => ({ page: 1, text })))
+    const { modelOnly, compare, uncertain } = report.results.development
+    expect(modelOnly).toEqual(modelMetrics)
+    expect(compare.transitions).toEqual({ retained: 3, recovered: 1, degraded: 2, falseSuggestions: 1 })
+    expect(uncertain.transitions).toEqual({ retained: 4, recovered: 1, degraded: 1, falseSuggestions: 1 })
+    expect(compare.errors).toContainEqual({ id: 'resolved', truth: 'tax-invoice', prediction: 'unknown' })
+    expect(uncertain.errors).toEqual([{ id: 'false-suggestion', truth: 'unknown', prediction: 'tax-invoice' }])
+  } finally {
+    process.argv = argv
+    ask.mockReset()
+    vi.doUnmock('./corpus.js')
+    vi.resetModules()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     await rm(directory, { recursive: true, force: true })
