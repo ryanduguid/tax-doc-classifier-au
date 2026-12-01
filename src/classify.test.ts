@@ -17,10 +17,11 @@ const answer = (choice: string, probabilities: Record<string, number>): ChoiceAn
 })
 
 it('groups rare schedules by family and preserves the leaf criteria', () => {
+  const unsorted = Object.fromEntries(Object.entries(criteria).reverse())
   expect(familyOf('form-5471-schedule-j', criteria)).toBe('form-5471')
   expect(familyOf('form-1040', criteria)).toBe('form-1040')
-  expect(membersOf('form-5471', criteria)).toEqual(['form-5471', 'form-5471-schedule-j'])
-  expect(Object.keys(firstListCriteria(criteria))).toEqual(['form-1040', 'form-5471', 'not_in_this_list'])
+  expect(membersOf('form-5471', unsorted)).toEqual(['form-5471', 'form-5471-schedule-j'])
+  expect(Object.keys(firstListCriteria(unsorted))).toEqual(['form-1040', 'form-5471', 'not_in_this_list'])
   expect(criterionFor(criteria['form-5471-schedule-j'])).toEqual({
     what: 'Schedule J — Accumulated earnings', examples: ['Opening balance'], not_for: 'Not Schedule H',
   })
