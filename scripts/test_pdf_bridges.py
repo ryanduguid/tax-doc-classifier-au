@@ -1,5 +1,8 @@
 """Fast bridge contracts using library doubles; no models or PDF dependencies needed."""
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
+import json
 import math
 from pathlib import Path
 import socket
@@ -7,7 +10,7 @@ import sys
 import tempfile
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pdf_limits import check_file, check_page_count, check_render_size, check_geometry
@@ -195,6 +198,111 @@ class PaddleBridge(unittest.TestCase):
                 paddle.extract("fixture.pdf", [1], pipeline)
         page.render.assert_not_called()
         pipeline.predict.assert_not_called()
+
+
+class FixtureGenerator(unittest.TestCase):
+    def setUp(self):
+        self.canvases = [Mock() for _ in range(6)]
+        self.create_canvas = Mock(side_effect=self.canvases)
+        self.invoice, self.small, self.skewed, self.sideways = (Mock() for _ in range(4))
+        self.invoice.rotate.side_effect = [self.skewed, self.sideways]
+        self.invoice_draw, self.small_draw = Mock(), Mock()
+        self.image = NS(new=Mock(side_effect=[self.invoice, self.small]), Resampling=NS(BICUBIC="bicubic"))
+        pil = NS(
+            Image=self.image,
+            ImageDraw=NS(Draw=Mock(side_effect=[self.invoice_draw, self.small_draw])),
+            ImageFont=NS(truetype=Mock()),
+            ImageFilter=NS(GaussianBlur=Mock()),
+        )
+        self.root = Path(__file__).resolve().parent.parent / "eval" / "au" / "pdf"
+        with (
+            patch.dict(sys.modules, {
+                "PIL": pil,
+                "reportlab.pdfgen": NS(canvas=NS(Canvas=self.create_canvas)),
+                "reportlab.lib.utils": NS(ImageReader=lambda raster: raster),
+            }),
+            patch.object(Path, "mkdir", autospec=True) as mkdir,
+            redirect_stdout(StringIO()) as output,
+        ):
+            load("make-au-pdf-fixtures")
+        mkdir.assert_called_once_with(self.root, exist_ok=True)
+        self.assertEqual(output.getvalue(), "Created 6 synthetic PDF fixtures\n")
+
+    def test_fixture_generator_builds_native_and_blank_pages(self):
+        filenames = (
+            "native-pack.pdf", "scan.pdf", "empty.pdf",
+            "scan-skewed.pdf", "scan-sideways.pdf", "scan-small-print.pdf",
+        )
+        self.assertEqual(
+            [Path(entry.args[0]) for entry in self.create_canvas.call_args_list],
+            [self.root / name for name in filenames],
+        )
+        for entry in self.create_canvas.call_args_list:
+            self.assertEqual(entry.kwargs, {"pagesize": (595, 842), "invariant": True})
+        self.assertEqual([canvas.showPage.call_count for canvas in self.canvases], [3, 1, 1, 1, 1, 1])
+        for canvas in self.canvases:
+            canvas.save.assert_called_once()
+        native_text = [entry.args[2] for entry in self.canvases[0].drawString.call_args_list]
+        self.assertEqual(native_text.count("SYNTHETIC TEST DOCUMENT"), 3)
+        self.assertEqual(self.canvases[2].method_calls, [call.showPage(), call.save()])
+
+    def test_fixture_generator_places_each_raster(self):
+        self.assertEqual(self.invoice.rotate.call_args_list, [
+            call(3, resample="bicubic", fillcolor="white"), call(90, expand=True),
+        ])
+        self.invoice.save.assert_called_once_with(self.root / "scan-preview.png")
+        self.assertEqual(self.image.new.call_args_list, [
+            call("RGB", (1190, 1684), "white"), call("L", (2480, 3508), "white"),
+        ])
+        self.assertEqual(self.invoice_draw.text.call_count, 5)
+        self.assertEqual(self.small_draw.text.call_count, 33)
+        self.assertTrue(self.small_draw.text.call_args.args[1].startswith("30/09/2026 Card purchase "))
+        for index, raster in ((1, self.invoice), (5, self.small)):
+            self.canvases[index].drawImage.assert_called_once_with(raster, 0, 0, width=595, height=842)
+        for index, raster in ((3, self.skewed.filter.return_value), (4, self.sideways)):
+            self.canvases[index].drawImage.assert_called_once_with(
+                raster, 0, 0, width=595, height=842, preserveAspectRatio=True, anchor="c",
+            )
+
+
+class PaddleProbe(unittest.TestCase):
+    def test_paddle_probe_writes_the_synthetic_orientation_report(self):
+        doc, page = document()
+        open_pdf = Mock(return_value=doc)
+        pipeline = Mock()
+        pipeline.predict.return_value = [NS(json={"res": {
+            "rec_texts": ["Synthetic invoice", "Total due"],
+            "rec_scores": [0.98, 0.91],
+            "doc_preprocessor_res": {"angle": 90},
+        }})]
+        ocr = Mock(return_value=pipeline)
+        root = Path(__file__).resolve().parent.parent / "eval" / "au"
+        image = root / "pdf" / "scan-sideways.pdf.png"
+        with (
+            patch.dict(sys.modules, {"pypdfium2": NS(PdfDocument=open_pdf), "paddleocr": NS(PaddleOCR=ocr)}),
+            patch("time.perf_counter", side_effect=[0, 0.025, 0.1, 0.145]),
+            patch.object(Path, "write_text", autospec=True) as write_report,
+            redirect_stdout(StringIO()) as output,
+        ):
+            load("probe-paddle")
+
+        open_pdf.assert_called_once_with(root / "pdf" / "scan-sideways.pdf")
+        page.render.assert_called_once_with(scale=2)
+        page.render.return_value.to_pil.return_value.save.assert_called_once_with(image)
+        self.assertIs(ocr.call_args.kwargs["use_doc_orientation_classify"], True)
+        pipeline.predict.assert_called_once_with(str(image))
+        write_report.assert_called_once()
+        destination, raw = write_report.call_args.args
+        self.assertEqual(destination, root / "paddle-probe.json")
+        self.assertEqual(write_report.call_args.kwargs, {"encoding": "utf-8"})
+        report = json.loads(raw)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        self.assertIs(report["syntheticOnly"], True)
+        self.assertEqual((report["setupMs"], report["inferenceMs"]), (25, 45))
+        self.assertEqual(report["pages"], [{
+            "page": 1, "text": "Synthetic invoice\nTotal due", "extraction": "ocr",
+            "warnings": [], "angle": 90, "scores": [0.98, 0.91],
+        }])
 
 
 if __name__ == "__main__":
