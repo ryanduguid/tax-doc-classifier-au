@@ -144,3 +144,12 @@ it('rejects an unknown benchmark filename before asking the model or writing a r
   expect(pipeline.jevBackend).not.toHaveBeenCalled()
   expect(files.writeFile).not.toHaveBeenCalled()
 })
+
+it('fails before model use when no benchmark directory was supplied', async () => {
+  vi.stubEnv('BENCH_DIR', undefined)
+  files.readdir.mockRejectedValueOnce(Object.assign(new Error('Missing benchmark directory'), { code: 'ENOENT' }))
+  await expect(runEvaluation('--corpus=bench')).rejects.toThrow('Missing benchmark directory')
+  expect(files.readdir).toHaveBeenCalledExactlyOnceWith('', { withFileTypes: true })
+  expect(pipeline.jevBackend).not.toHaveBeenCalled()
+  expect(files.writeFile).not.toHaveBeenCalled()
+})

@@ -44,6 +44,8 @@ describe('review decisions', () => {
     expect(() => summariseReview(m, decided([{ page: 9, textSha256: hash(9), decision: 'tax-invoice' }]), digest)).toThrow('no page')
   })
   it.each([null, {}, decided([]), { ...decided([{ page: 1, textSha256: hash(1), decision: 'receipt' }]), manifestSha256: 'x' },
+    { ...decided([{ page: 1, textSha256: hash(1), decision: 'receipt' }]), manifestSha256: undefined },
+    { ...decided([]), decisions: [{ page: 1, decision: 'receipt' }] },
     decided([{ page: 1, textSha256: 'short', decision: 'receipt' }]),
     decided([{ page: 1, textSha256: hash(1), decision: 'invented' as never }]),
     decided([{ page: 1, textSha256: hash(1), decision: 'receipt' }, { page: 1, textSha256: hash(1), decision: 'receipt' }]),
@@ -59,6 +61,8 @@ describe('review decisions', () => {
   })
   it.each([null, { schemaVersion: 'au-review-2', results: [] },
     { schemaVersion: 'au-review-1', results: [{ ...result(1, 'receipt'), textSha256: 'x' }] },
+    { schemaVersion: 'au-review-1', results: [{ ...result(1, 'receipt'), textSha256: undefined }] },
+    { schemaVersion: 'au-review-1', results: [{ ...result(1, 'receipt'), reason: undefined }] },
     { schemaVersion: 'au-review-1', results: [{ ...result(1, 'receipt'), taxonomyVersion: 'au-0' }] },
     { schemaVersion: 'au-review-1', results: [{ ...result(1, 'receipt'), reason: 'C:/private/path or text' }] },
   ])('rejects malformed manifests', input => {
