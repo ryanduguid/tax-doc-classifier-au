@@ -37,6 +37,12 @@ it('writes a separate evaluation without replacing previous evidence', async () 
     expect(ask).not.toHaveBeenCalled()
     expect(await readFile(output, 'utf8')).toBe('previous evidence')
 
+    process.argv = [argv[0], 'eval/au/laya.ts', '--model=unsupported']
+    vi.resetModules()
+    await expect(import('./laya.js')).rejects.toThrow('--model must be one of')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+
     for (const gate of ['0', '-1', '1.01', 'NaN', 'Infinity', '']) {
       process.argv = [argv[0], 'eval/au/laya.ts', `--gate=${gate}`]
       vi.resetModules()
@@ -83,6 +89,36 @@ it('writes a separate evaluation without replacing previous evidence', async () 
   }
 })
 
+it('reports output filesystem errors before contacting the model', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'tax-doc-laya-output-'))
+  const parent = join(directory, 'file')
+  const inaccessible = Object.assign(new Error('Cannot examine output'), { code: 'EACCES' })
+  const lstat = vi.fn().mockRejectedValueOnce(inaccessible)
+    .mockRejectedValueOnce(Object.assign(new Error('Output not found'), { code: 'ENOENT' }))
+  const argv = process.argv
+  ask.mockClear()
+  vi.doMock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof import('node:fs/promises')>(), lstat }))
+  vi.stubGlobal('fetch', vi.fn())
+  process.argv = [argv[0], 'eval/au/laya.ts', '--output', join(parent, 'report.json')]
+  try {
+    await writeFile(parent, 'occupied')
+    vi.resetModules()
+    await expect(import('./laya.js')).rejects.toBe(inaccessible)
+
+    vi.resetModules()
+    await expect(import('./laya.js')).rejects.toThrow('--output parent must be a directory')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+    expect(await readFile(parent, 'utf8')).toBe('occupied')
+  } finally {
+    process.argv = argv
+    vi.doUnmock('node:fs/promises')
+    vi.resetModules()
+    vi.unstubAllGlobals()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 function modelAnswer(choice: string, confidence: number, truncated = false): AskResult {
   const probabilities = Object.fromEntries([
     ...[...AU_TYPES, 'unknown', 'ambiguous'].map(label => [label, 0]),
@@ -109,7 +145,11 @@ const modelMetrics = {
 it('reports model accuracy and confidence separately from policy outcomes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tax-doc-laya-metrics-'))
   const output = join(directory, 'metrics.json')
+  const writeReport = vi.fn(async (_file: URL, contents: string, options: { flag: string }) => writeFile(output, contents, options))
   const argv = process.argv
+  vi.doMock('node:fs/promises', async importOriginal => ({
+    ...await importOriginal<typeof import('node:fs/promises')>(), writeFile: writeReport,
+  }))
   vi.doMock('./corpus.js', async importOriginal => ({
     ...await importOriginal<typeof import('./corpus.js')>(),
     loadCorpus: async () => ({ datasets: { development: reportCases, 'held-out': [], regression: [], hardening: [] }, hashes: {} }),
@@ -123,11 +163,13 @@ it('reports model accuracy and confidence separately from policy outcomes', asyn
     .mockResolvedValueOnce(modelAnswer('unknown', 0.96, true))
     .mockResolvedValueOnce(modelAnswer('tax-invoice', 0.4))
     .mockResolvedValueOnce(modelAnswer('unknown', 0.99))
-  process.argv = [argv[0], 'eval/au/laya.ts', '--output', output]
+  process.argv = [argv[0], 'eval/au/laya.ts']
   try {
     vi.resetModules()
     await import('./laya.js')
+    expect(writeReport).toHaveBeenCalledExactlyOnceWith(new URL('./laya-results.json', import.meta.url), expect.any(String), { flag: 'w' })
     const report = JSON.parse(await readFile(output, 'utf8'))
+    expect(report.server).toMatchObject({ device: null, loaded: null })
     expect(report.calls).toBe(reportCases.length)
     expect(ask.mock.calls.map(([state]) => state)).toEqual(reportCases.map(({ text }) => ({ page: 1, text })))
     const { modelOnly, compare, uncertain } = report.results.development
@@ -139,6 +181,7 @@ it('reports model accuracy and confidence separately from policy outcomes', asyn
   } finally {
     process.argv = argv
     ask.mockReset()
+    vi.doUnmock('node:fs/promises')
     vi.doUnmock('./corpus.js')
     vi.resetModules()
     vi.restoreAllMocks()
