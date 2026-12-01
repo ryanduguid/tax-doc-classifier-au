@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { isFormId, mefNameToId, labelOf, parentOf, formOf, pageOf } from './ids.js'
+import { isFormId, mefNameToId, labelOf, parentOf, formOf, pageOf, irsPdfName } from './ids.js'
 
 describe('form id grammar', () => {
   it('every id in criteria.json matches the grammar', () => {
@@ -17,6 +17,9 @@ describe('form id grammar', () => {
     expect(mefNameToId('Form 1040 Schedule 1A')).toBe('form-1040-schedule-1-a')
     expect(mefNameToId('Form W2G')).toBe('form-w-2g')
     expect(mefNameToId('Form 1099R')).toBe('form-1099-r')
+    expect(mefNameToId('Form RRB1042S')).toBe('form-rrb-1042-s')
+    expect(mefNameToId('Form SSA1042S')).toBe('form-ssa-1042-s')
+    expect(mefNameToId('Form 499W2PR')).toBe('form-499-w-2-pr')
   })
 
   it('pages are a suffix and every prefix is a form id', () => {
@@ -28,5 +31,26 @@ describe('form id grammar', () => {
     expect(labelOf('form-5471-schedule-j')).toBe('Schedule J (Form 5471)')
     expect(isFormId('schedule-a')).toBe(false)
     expect(isFormId('form-5471/sch-j')).toBe(false)
+  })
+
+  it('handles unscheduled labels and rejects names without a form', () => {
+    expect(parentOf('form-1040/p2')).toBeUndefined()
+    expect(labelOf('form-1040/p2')).toBe('Form 1040')
+    expect(labelOf('blank')).toBe('blank')
+    expect(() => irsPdfName('blank')).toThrow('no IRS file for blank')
+    expect(() => mefNameToId('Schedule A')).toThrow('not a MeF form name')
+  })
+
+  it.each([
+    ['form-1040/p2', 'f1040.pdf'],
+    ['form-1040-schedule-a/p3', 'f1040sa.pdf'],
+    ['form-1040-schedule-8812', 'f1040s8.pdf'],
+    ['form-1040-schedule-eic', 'f1040sei.pdf'],
+    ['form-1040-nr-schedule-nec', 'f1040nrn.pdf'],
+    ['form-1118-schedule-i', 'f1118s1.pdf'],
+    ['form-1118-schedule-j', 'f1118sj.pdf'],
+    ['form-8995-a-schedule-a', 'f8995aa.pdf'],
+  ])('maps %s to %s', (id, pdf) => {
+    expect(irsPdfName(id)).toBe(pdf)
   })
 })
