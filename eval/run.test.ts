@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PageResult, Scored, Summary } from '../src/index.js'
@@ -50,7 +50,9 @@ function reportWritten(corpus: string) {
   expect(files.mkdir).toHaveBeenCalledExactlyOnceWith(results, { recursive: true })
   expect(files.writeFile).toHaveBeenCalledTimes(1)
   const [path, raw] = files.writeFile.mock.calls[0]
-  expect(path).toMatch(new RegExp(corpus + '-\\d{4}-\\d{2}-\\d{2}-.+\\.json$'))
+  const filename = basename(path)
+  expect(filename.startsWith(`${corpus}-`)).toBe(true)
+  expect(filename.slice(corpus.length + 1)).toMatch(/^\d{4}-\d{2}-\d{2}-.+\.json$/)
   return JSON.parse(raw) as Report
 }
 
