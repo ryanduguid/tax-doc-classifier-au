@@ -1,10 +1,11 @@
 """Fast bridge contracts using library doubles; no models or PDF dependencies needed."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 from io import StringIO
 import json
 import math
 from pathlib import Path
+import runpy
 import socket
 import sys
 import tempfile
@@ -112,6 +113,19 @@ class NativeBridge(unittest.TestCase):
                                                                 hosted_recommendation_confidence=0.9)
         self.assertEqual(rows[0]["ocrEngine"], "pdf-inspector-pp-ocrv6-small")
         self.assertEqual(rows[0]["warnings"], ["check_quality"])
+
+    def test_ocr_preflight_rejects_a_changed_page_count(self):
+        doc, _ = document(count=2)
+        with (
+            patch.dict(sys.modules, {
+                "pdf_inspector": self.runtime,
+                "pypdfium2": NS(PdfDocument=Mock(return_value=doc)),
+            }),
+            patch.object(native, "check_file"),
+            self.assertRaisesRegex(ValueError, "PDF page count changed during preflight"),
+        ):
+            native.extract("fixture.pdf", True)
+        self.runtime.process_pdf_with_ocr.assert_not_called()
 
     def test_oversized_geometry_never_reaches_ocr(self):
         doc, page = document(width=20000)
@@ -302,6 +316,75 @@ class PaddleProbe(unittest.TestCase):
         self.assertEqual(report["pages"], [{
             "page": 1, "text": "Synthetic invoice\nTotal due", "extraction": "ocr",
             "warnings": [], "angle": 90, "scores": [0.98, 0.91],
+        }])
+
+
+class PaddleCommandLine(unittest.TestCase):
+    def setUp(self):
+        doc, _ = document()
+        self.open_pdf = Mock(return_value=doc)
+        self.pipeline = Mock()
+        self.pipeline.predict.return_value = [NS(json={"res": {
+            "rec_texts": ["Synthetic invoice", "Total due"], "rec_scores": [0.98, 0.91],
+        }})]
+
+        def construct_pipeline(**_options):
+            print("Synthetic model setup")
+            with socket.socket() as client:
+                for connect in (socket.create_connection, client.connect, client.connect_ex):
+                    with self.assertRaisesRegex(RuntimeError, "Network access is disabled"):
+                        connect(("example.invalid", 443))
+            return self.pipeline
+
+        self.engine = Mock(side_effect=construct_pipeline)
+        self.modules = {
+            "numpy": NS(asarray=Mock(return_value=MagicMock())),
+            "pypdfium2": NS(PdfDocument=self.open_pdf),
+            "paddleocr": NS(PaddleOCR=self.engine),
+        }
+
+    def test_single_pdf_uses_local_models_and_clean_json_stdout(self):
+        models = {
+            "doc_orientation_classify": "PP-LCNet_x1_0_doc_ori",
+            "textline_orientation": "PP-LCNet_x1_0_textline_ori",
+            "text_detection": "PP-OCRv6_small_det",
+            "text_recognition": "PP-OCRv6_small_rec",
+        }
+        options = dict(use_doc_orientation_classify=True, use_doc_unwarping=False,
+                       use_textline_orientation=True, device="cpu", enable_mkldnn=False)
+        script = Path(__file__).with_name("extract-paddle.py")
+        unguarded = AssertionError("Unexpected network call")
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(sys.modules, self.modules),
+            patch.object(paddle.os, "environ", {}) as environment,
+            patch.object(socket, "create_connection", side_effect=unguarded),
+            patch.object(socket.socket, "connect", side_effect=unguarded),
+            patch.object(socket.socket, "connect_ex", side_effect=unguarded),
+            redirect_stdout(StringIO()) as stdout,
+            redirect_stderr(StringIO()) as stderr,
+        ):
+            pdf = Path(folder) / "fixture.pdf"
+            pdf.write_bytes(b"%PDF synthetic fixture")
+            for option, name in models.items():
+                model_dir = Path(folder) / name
+                model_dir.mkdir()
+                for required in ("inference.json", "inference.pdiparams", "inference.yml"):
+                    (model_dir / required).touch()
+                options[f"{option}_model_name"] = name
+                options[f"{option}_model_dir"] = str(model_dir.resolve())
+            with patch.object(sys, "argv", [str(script), str(pdf), "1", folder]):
+                runpy.run_path(str(script), run_name="__main__")
+
+        self.engine.assert_called_once_with(**options)
+        self.open_pdf.assert_called_once_with(str(pdf))
+        self.pipeline.predict.assert_called_once()
+        self.assertEqual((environment["HF_HUB_OFFLINE"], environment["MODELSCOPE_OFFLINE"]), ("1", "1"))
+        self.assertEqual(stderr.getvalue(), "Synthetic model setup\n")
+        self.assertEqual(json.loads(stdout.getvalue()), [{
+            "page": 1, "text": "Synthetic invoice\nTotal due", "extraction": "ocr",
+            "warnings": [], "ocrEngine": "paddleocr-3.7.0-pp-ocrv6-small",
+            "ocrLineConfidence": [0.98, 0.91],
         }])
 
 
