@@ -47,20 +47,16 @@ const backend: Backend = { ask(state, questions) {
 } }
 
 const named = (outcome: AuOutcome) => AU_TYPES.includes(outcome as typeof AU_TYPES[number])
-// Every evaluated row has an outcome under each policy.
-function of(m: Map<string, AuOutcome>, row: Case): AuOutcome {
-  const outcome = m.get(row.id)
-  if (outcome === undefined) throw new Error(`No outcome recorded for ${row.id}`)
-  return outcome
-}
+type EvaluatedCase = Case & { rules: AuOutcome; compare: AuOutcome; uncertain: AuOutcome }
+
 // How a policy changed the rules-only outcome, judged against the truth label.
-function transitions(cases: Case[], rules: Map<string, AuOutcome>, policy: Map<string, AuOutcome>) {
-  const count = (test: (row: Case) => boolean) => cases.filter(test).length
+function transitions(cases: EvaluatedCase[], policy: 'compare' | 'uncertain') {
+  const count = (test: (row: EvaluatedCase) => boolean) => cases.filter(test).length
   return {
-    retained: count(row => of(policy, row) === of(rules, row)),
-    recovered: count(row => of(rules, row) !== row.label && of(policy, row) === row.label),
-    degraded: count(row => of(rules, row) === row.label && of(policy, row) !== row.label),
-    falseSuggestions: count(row => !named(row.label) && named(of(policy, row))),
+    retained: count(row => row[policy] === row.rules),
+    recovered: count(row => row.rules !== row.label && row[policy] === row.label),
+    degraded: count(row => row.rules === row.label && row[policy] !== row.label),
+    falseSuggestions: count(row => !named(row.label) && named(row[policy])),
   }
 }
 
@@ -68,16 +64,16 @@ const { datasets, hashes } = await loadCorpus()
 const started = Date.now()
 const mean = (xs: number[]) => xs.length ? Number((xs.reduce((sum, x) => sum + x, 0) / xs.length).toFixed(3)) : null
 const results: Record<string, unknown> = {}
+const options = { backend, allowModelProcessing: true, gate }
 for (const name of FILES) {
-  const rules = new Map<string, AuOutcome>()
-  const outcomes = { compare: new Map<string, AuOutcome>(), uncertain: new Map<string, AuOutcome>() }
+  const evaluated: EvaluatedCase[] = []
   for (const row of datasets[name]) {
     current = row.id
-    rules.set(row.id, classifyAuRules({ ...row, page: 1 }).documentType)
-    for (const modelPolicy of ['compare', 'uncertain'] as const) {
-      const result = await classifyAuPage({ ...row, page: 1 }, { backend, allowModelProcessing: true, modelPolicy, gate })
-      outcomes[modelPolicy].set(row.id, result.documentType)
-    }
+    const page = { ...row, page: 1 }
+    const rules = classifyAuRules(page).documentType
+    const compare = (await classifyAuPage(page, { ...options, modelPolicy: 'compare' })).documentType
+    const uncertain = (await classifyAuPage(page, { ...options, modelPolicy: 'uncertain' })).documentType
+    evaluated.push({ ...row, rules, compare, uncertain })
   }
   const settled = await Promise.all(datasets[name].filter(row => requests.has(row.id))
     .map(async row => ({ row, result: await requests.get(row.id)?.then(r => r, () => null) })))
@@ -94,8 +90,8 @@ for (const name of FILES) {
     meanConfidenceWrong: mean(wrong.map(s => answer(s).confidence)),
     truncated: valid.filter(s => s.result.truncated).length,
     errors: wrong.map(s => ({ id: s.row.id, truth: s.row.label, choice: answer(s).choice, confidence: answer(s).confidence })) }
-  const compare = { ...evaluate(datasets[name], row => of(outcomes.compare, row)), transitions: transitions(datasets[name], rules, outcomes.compare) }
-  const uncertain = { ...evaluate(datasets[name], row => of(outcomes.uncertain, row)), transitions: transitions(datasets[name], rules, outcomes.uncertain) }
+  const compare = { ...evaluate(evaluated, row => row.compare), transitions: transitions(evaluated, 'compare') }
+  const uncertain = { ...evaluate(evaluated, row => row.uncertain), transitions: transitions(evaluated, 'uncertain') }
   results[name] = { compare, uncertain, modelOnly }
   console.log(`${name}: model ${modelOnly.correct}/${modelOnly.valid} valid answers right (${modelOnly.wrongAtGate} wrong at or above the gate, ` +
     `${failed.length} failed, ${invalid.length} invalid); pipeline compare ${compare.correct}/${compare.cases}, uncertain ${uncertain.correct}/${uncertain.cases} ` +

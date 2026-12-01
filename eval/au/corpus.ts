@@ -31,7 +31,7 @@ export async function loadCorpus(directory = new URL('./', import.meta.url)): Pr
   return { datasets, hashes }
 }
 
-export function evaluate(cases: Case[], predict: (row: Case) => AuOutcome) {
+export function evaluate<T extends Case>(cases: T[], predict: (row: T) => AuOutcome) {
   const rows = cases.map(row => ({ id: row.id, truth: row.label, prediction: predict(row) }))
   const perCategory = Object.fromEntries(OUTCOMES.map(label => {
     const actual = rows.filter(r => r.truth === label), proposed = rows.filter(r => r.prediction === label)
