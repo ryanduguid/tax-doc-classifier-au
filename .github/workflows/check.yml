@@ -28,7 +28,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: corepack enable
-      - run: corepack prepare pnpm@11.19.0 --activate
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test --coverage
