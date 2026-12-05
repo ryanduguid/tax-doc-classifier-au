@@ -161,7 +161,7 @@ The full PDF check requires the offline runtime and exercises native pages, imag
 
 To test the optional fallback as well, append the Paddle Python executable and model directory to `pnpm test:pdf`.
 
-The synthetic PDF fixtures can be regenerated with `python scripts/make-au-pdf-fixtures.py` after installing `requirements-fixtures.txt`. Their simple layouts test integration, not production accuracy.
+To regenerate the synthetic PDF fixtures, use Python 3.11 or later, install `requirements-fixtures.txt` and run `python scripts/make-au-pdf-fixtures.py`. The fixtures test integration on simple layouts. Production accuracy requires separate evaluation.
 
 ## Licence
 
