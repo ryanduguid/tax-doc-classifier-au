@@ -4,7 +4,7 @@ tax-doc-classifier-au, the Australian fork of [kyotofin/tax-doc-classifier](http
 
 ## Default runtime
 
-The PDF bridge uses pdf-inspector 1.25.2 for classification and extraction. Install requirements-pdf.txt in a dedicated environment, including pypdfium2 5.13.0 for the page-dimension check that pdf-inspector's API does not expose. Offline OCR also requires the configured PDFium library, ONNX Runtime and cached PP-OCRv6 Small models, as documented in [pdf-inspector's runtime guide](https://github.com/firecrawl/pdf-inspector/blob/main/docs/ocr-runtime.md).
+Install `requirements-pdf.txt` in a dedicated environment. It pins pdf-inspector for classification and extraction and pypdfium2 for the page-dimension check before rendering. Offline OCR also requires PDFium, ONNX Runtime and cached PP-OCRv6 Small models. [pdf-inspector runtime guide](https://github.com/firecrawl/pdf-inspector/blob/main/docs/ocr-runtime.md)
 
 The tested runtime uses PDFium native-v7988, ONNX Runtime 1.27.0 and model revision oar-ocr-v0.7.0. Its Windows external OCR runtime is documented upstream as preview. The local synthetic integration check passed; that does not establish compatibility across Windows installations.
 
@@ -28,7 +28,7 @@ The [PaddleOCR pipeline](https://github.com/PaddlePaddle/PaddleOCR/blob/main/pad
 
 ## Optional Paddle environment
 
-Create an isolated Python environment and install `requirements-paddle.txt`. Tested versions: Python 3.12, PaddleOCR 3.7.0 and PaddlePaddle 3.3.0 on Windows CPU. The setup installed 69 packages, so it remains optional.
+Create an isolated Python environment and install the versions in `requirements-paddle.txt`. The original Windows CPU benchmark used Python 3.12, PaddleOCR 3.7.0 and PaddlePaddle 3.3.0. That setup installed 69 packages.
 
 The wrapper requires these model directories under the directory passed as `--paddle-models`:
 

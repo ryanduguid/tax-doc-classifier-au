@@ -3,12 +3,14 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { AuPage } from '../../src/au/index.js'
 
 const mocks = vi.hoisted(() => ({
+  execFileSync: vi.fn(),
   writeFile: vi.fn(),
   readAuPages: vi.fn(),
   classifyAuRules: vi.fn(),
   retryAuPagesWithPaddle: vi.fn(),
   retryAuDocumentsWithPaddle: vi.fn(),
 }))
+vi.mock('node:child_process', () => ({ execFileSync: mocks.execFileSync }))
 vi.mock('node:fs/promises', () => ({ writeFile: mocks.writeFile }))
 vi.mock('../../src/au/index.js', () => ({
   readAuPages: mocks.readAuPages,
@@ -52,6 +54,7 @@ it.each([
   { args: [], python: 'python' },
   { args: ['fixture-python'], python: 'fixture-python' },
 ])('records all synthetic OCR probes with $python', async ({ args, python }) => {
+  mocks.execFileSync.mockReturnValue('9.8.7\n')
   mocks.readAuPages.mockResolvedValueOnce([scan]).mockResolvedValueOnce([recovered]).mockResolvedValueOnce([scan])
   await invoke(() => import('../../scripts/probe-au-ocr.js'), args)
 
@@ -60,6 +63,8 @@ it.each([
     fileURLToPath(new URL(`./pdf/${file}`, import.meta.url)), { python, ocr: true },
   ]))
   const report = writtenReport(new URL('./ocr-probe.json', import.meta.url))
+  expect(mocks.execFileSync).toHaveBeenCalledWith(python, ['-c', expect.stringContaining('version("pdf-inspector")')], expect.any(Object))
+  expect(report.engine).toContain('pdf-inspector 9.8.7 /')
   expect(report).toMatchObject({ platform: process.platform, syntheticOnly: true, headToHeadPaddleBenchmark: false })
   expect(report.results).toEqual([scan, recovered, scan].map((page, index) => ({
     file: filenames[index],

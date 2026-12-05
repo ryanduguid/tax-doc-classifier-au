@@ -294,6 +294,7 @@ class PaddleProbe(unittest.TestCase):
         image = root / "pdf" / "scan-sideways.pdf.png"
         with (
             patch.dict(sys.modules, {"pypdfium2": NS(PdfDocument=open_pdf), "paddleocr": NS(PaddleOCR=ocr)}),
+            patch("importlib.metadata.version", side_effect={"paddleocr": "9.8.7", "paddlepaddle": "6.5.4"}.__getitem__),
             patch("time.perf_counter", side_effect=[0, 0.025, 0.1, 0.145]),
             patch.object(Path, "write_text", autospec=True) as write_report,
             redirect_stdout(StringIO()) as output,
@@ -310,6 +311,7 @@ class PaddleProbe(unittest.TestCase):
         self.assertEqual(destination, root / "paddle-probe.json")
         self.assertEqual(write_report.call_args.kwargs, {"encoding": "utf-8"})
         report = json.loads(raw)
+        self.assertEqual(report["engine"], "PaddleOCR 9.8.7 / PaddlePaddle 6.5.4 / PP-OCRv6 Small")
         self.assertEqual(json.loads(output.getvalue()), report)
         self.assertIs(report["syntheticOnly"], True)
         self.assertEqual((report["setupMs"], report["inferenceMs"]), (25, 45))

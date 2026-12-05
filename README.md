@@ -64,7 +64,7 @@ Set `PDFIUM_LIB_PATH`, `ORT_DYLIB_PATH` and `PDF_INSPECTOR_MODEL_CACHE` as neede
 
 The limits are 50 MiB per input, 500 PDF pages, 200,000 extracted characters per page and 120 seconds per PDF extraction. File size and page count are checked before text extraction or OCR. Before OCR, every relevant page must fit within 20 million rendered pixels and 10,000 pixels on either side. Oversized pages are refused rather than silently downscaled. The default bridge uses 200 dpi (see [OCR setup](docs/ocr-setup.md)); Paddle uses scale 2.
 
-pdf-inspector handles classification and extraction. Its API does not expose page dimensions, so pypdfium2 5.13.0 supplies the geometry preflight only. Install the updated requirements even if you already have an older PDF environment. These checks bound the requested OCR images; they are not an operating-system memory sandbox.
+pdf-inspector handles classification and extraction. The bridge uses pypdfium2 to check page dimensions before rendering. Install the versions pinned in `requirements-pdf.txt` when updating an existing PDF environment. The checks bound the requested image sizes. Process memory limits require an operating-system sandbox.
 
 ### Optional PaddleOCR fallback
 
