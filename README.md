@@ -14,7 +14,7 @@ The default CLI runs locally. It does not upload documents, extract financial am
 
 ## Quick start
 
-Requires Node 22.13+ and pnpm (pinned to 11.19.0).
+Requires Node 22.13+ and the pnpm version pinned in `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile
