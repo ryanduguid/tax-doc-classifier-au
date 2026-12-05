@@ -4,6 +4,7 @@ This research probe may download public models. It is never called by the classi
 """
 import json
 import time
+from importlib.metadata import version
 from pathlib import Path
 import pypdfium2 as pdfium
 from paddleocr import PaddleOCR
@@ -25,7 +26,7 @@ for result in predictions:
     rows.append({"page": 1, "text": "\n".join(data["rec_texts"]), "extraction": "ocr",
                  "warnings": [], "angle": data.get("doc_preprocessor_res", {}).get("angle"),
                  "scores": data["rec_scores"]})
-report = {"engine": "PaddleOCR 3.7.0 / PaddlePaddle 3.3.0 / PP-OCRv6 Small",
+report = {"engine": f"PaddleOCR {version('paddleocr')} / PaddlePaddle {version('paddlepaddle')} / PP-OCRv6 Small",
           "syntheticOnly": True, "setupMs": setup_ms, "inferenceMs": round((time.perf_counter() - start) * 1000),
           "pages": rows}
 (root / "eval/au/paddle-probe.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
